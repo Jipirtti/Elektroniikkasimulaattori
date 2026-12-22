@@ -109,13 +109,13 @@ For example, bipolar sine PWM in an H-bridge is obtained by giving switches Q1 a
 
 ### Thyristor firing angle
 
-The firing angle α is measured from the instant at which the anode–cathode voltage of the thyristor becomes positive. In bridge circuits this is the natural commutation instant, that is, the instant at which a diode would start to conduct. The gate pulse is wide: the thyristor always fires when the firing angle has elapsed and the voltage is positive. Synchronisation needs the mains frequency. The thyristor turns off when the current falls below the holding current.
+The firing angle α is measured from the instant at which the anode–cathode voltage of the thyristor becomes positive. In bridge circuits this is the natural commutation instant, that is, the instant at which a diode would start to conduct. The gate pulse is wide: the thyristor always fires when the firing angle has elapsed and the voltage is positive. Synchronisation needs the mains frequency. The thyristor turns off when the current falls below the holding current. If the load contains a back-EMF (battery, DC motor or filter capacitor), the thyristor voltage becomes positive only when the mains voltage exceeds the back-EMF. The firing angle is then counted from that instant and not from the zero crossing of the mains voltage, so the result differs from mains-synchronised firing.
 
 ## Running the simulation
 
 - **Run / Pause** (Space) runs or stops the simulation. **Reset state** returns capacitors and inductors to their initial values and the time to zero.
 - **Speed** is the simulated time per real-time second (1 ms/s – 1 s/s). If the calculation cannot keep up, the simulation runs more slowly; the actual rate is shown when you hover over the time.
-- The **time step** is chosen automatically: at most 1/2000 of a mains period, 1/200 of a switching period and 10 µs. The value is shown in the circuit information (no setting).
+- The **time step** is chosen automatically: at most 1/2000 of a mains period, 1/200 of a switching period, 1/100 of the oscillation period of the smallest inductor and capacitor in the circuit (but at least 0.5 µs) and 10 µs. The value is shown in the circuit information (no setting).
 - **Measurement window**: the means, RMS values and powers of the components are calculated period by period. The window is one mains period (or the output period of sine PWM), for converters at least 1 ms in whole switching periods, and 10 ms for DC circuits.
 
 ## Oscilloscope
@@ -222,7 +222,7 @@ The circuit is saved automatically in the browser and is there when you open the
 
 ## Model limitations
 
-The circuit is solved with modified nodal analysis (MNA). Capacitors and inductors are discretised with the implicit Euler method. Semiconductors are piecewise linear: threshold voltage and resistance when conducting, 1 MΩ when blocking. At each time step the switching states are iterated until they are consistent with the voltages and currents. Implicit Euler damps oscillations slightly; for example, at resonance the current is about 0.5 % lower than the analytical value.
+The circuit is solved with modified nodal analysis (MNA). Capacitors and inductors are discretised with the second-order BDF2 method. A step on which a switch or semiconductor changes state, and the step after it, are calculated with the implicit Euler method so that the discontinuity does not cause a numerical spike. Semiconductors are piecewise linear: threshold voltage and resistance when conducting, 1 MΩ when blocking. At each time step the switching states are iterated until they are consistent with the voltages and currents. The method damps oscillations only slightly: the peak of the oscillation of a lossless LC circuit decreases by less than 0.1 % per period. An oscillation with a period below 50 µs is damped more, because the time step does not go below 0.5 µs.
 
 The model has no switching losses or switching transients (semiconductor capacitances, reverse recovery), no transformer saturation or hysteresis, no heating and no wire resistance or inductance. The results illustrate the phenomena but do not replace component manufacturers' design tools.
 

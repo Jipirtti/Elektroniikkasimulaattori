@@ -109,13 +109,13 @@ Esimerkiksi H-sillassa bipolaarinen sini-PWM saadaan antamalla kytkimille Q1 ja 
 
 ### Tyristorin ohjauskulma
 
-Ohjauskulma α mitataan siitä hetkestä, kun tyristorin anodi–katodijännite muuttuu positiiviseksi. Siltakytkennöissä tämä on luonnollinen kommutointihetki, eli hetki, jolloin diodi alkaisi johtaa. Sytytyspulssi on leveä: tyristori syttyy aina, kun ohjauskulma on kulunut ja jännite on positiivinen. Tahdistus tarvitsee verkon taajuuden. Tyristori sammuu, kun virta laskee pitovirran alle.
+Ohjauskulma α mitataan siitä hetkestä, kun tyristorin anodi–katodijännite muuttuu positiiviseksi. Siltakytkennöissä tämä on luonnollinen kommutointihetki, eli hetki, jolloin diodi alkaisi johtaa. Sytytyspulssi on leveä: tyristori syttyy aina, kun ohjauskulma on kulunut ja jännite on positiivinen. Tahdistus tarvitsee verkon taajuuden. Tyristori sammuu, kun virta laskee pitovirran alle. Jos kuormassa on vastajännite (akku, DC-moottori tai suodatinkondensaattori), tyristorin jännite muuttuu positiiviseksi vasta, kun verkkojännite ylittää vastajännitteen. Ohjauskulma lasketaan silloin tästä hetkestä eikä verkkojännitteen nollakohdasta, joten tulos eroaa verkkoon tahdistetusta sytytyksestä.
 
 ## Simuloinnin ajaminen
 
 - **Käynnistä / Pysäytä** (välilyönti) ajaa tai pysäyttää simuloinnin. **Nollaa tila** palauttaa kondensaattorit ja kelat alkuarvoihin ja ajan nollaan.
 - **Nopeus** on simuloitu aika reaaliaikaista sekuntia kohti (1 ms/s – 1 s/s). Jos laskenta ei ehdi, simulointi etenee hitaammin; todellinen nopeus näkyy, kun viet hiiren ajan päälle.
-- **Aika-askel** valitaan automaattisesti: enintään 1/2000 verkkojaksosta, 1/200 kytkentäjaksosta ja 10 µs. Arvo näkyy piirin tiedoissa (ei valintaa).
+- **Aika-askel** valitaan automaattisesti: enintään 1/2000 verkkojaksosta, 1/200 kytkentäjaksosta, 1/100 piirin pienimmän kelan ja kondensaattorin värähtelyjaksosta (kuitenkin vähintään 0,5 µs) ja 10 µs. Arvo näkyy piirin tiedoissa (ei valintaa).
 - **Mittausikkuna**: komponenttien keskiarvot, tehollisarvot ja tehot lasketaan jaksoittain. Ikkuna on yksi verkkojakso (tai sini-PWM:n lähtöjakso), hakkureilla vähintään 1 ms kokonaisina kytkentäjaksoina ja DC-piireillä 10 ms.
 
 ## Oskilloskooppi
@@ -222,7 +222,7 @@ Piiri tallentuu automaattisesti selaimeen, ja se on tallessa, kun avaat sivun uu
 
 ## Mallin rajoitukset
 
-Piiri ratkaistaan muunnellulla solmupistemenetelmällä (MNA). Kondensaattorit ja kelat diskretoidaan implisiittisellä Eulerin menetelmällä. Puolijohteet ovat paloittain lineaarisia: johtavana kynnysjännite ja resistanssi, estävänä 1 MΩ. Jokaisella aika-askeleella kytkentätilat iteroidaan, kunnes ne ovat ristiriidattomia jännitteiden ja virtojen kanssa. Implisiittinen Euler vaimentaa hieman värähtelyjä; esimerkiksi resonanssissa virta on noin 0,5 % pienempi kuin analyyttinen arvo.
+Piiri ratkaistaan muunnellulla solmupistemenetelmällä (MNA). Kondensaattorit ja kelat diskretoidaan toisen kertaluvun BDF2-menetelmällä. Askel, jolla jokin kytkin tai puolijohde vaihtaa tilaa, ja sitä seuraava askel lasketaan implisiittisellä Eulerin menetelmällä, jotta epäjatkuvuus ei aiheuta numeerista piikkiä. Puolijohteet ovat paloittain lineaarisia: johtavana kynnysjännite ja resistanssi, estävänä 1 MΩ. Jokaisella aika-askeleella kytkentätilat iteroidaan, kunnes ne ovat ristiriidattomia jännitteiden ja virtojen kanssa. Menetelmä vaimentaa värähtelyjä vain vähän: häviöttömän LC-piirin värähtelyn huippu pienenee alle 0,1 % jaksossa. Värähtely, jonka jakso on alle 50 µs, vaimenee enemmän, koska aika-askel ei pienene alle 0,5 µs:n.
 
 Mallissa ei ole kytkentähäviöitä eikä kytkentätransientteja (puolijohteiden kapasitanssit, takavirta), muuntajan kyllästymistä ja hystereesiä, lämpenemistä eikä johtimien resistanssia ja induktanssia. Tulokset kuvaavat ilmiöitä, mutta eivät korvaa komponenttivalmistajien mitoitustyökaluja.
 

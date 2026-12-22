@@ -557,8 +557,9 @@ function wirePts(w,a,b){if(!w.pts||!w.pts.length)return route(a,b);return simpli
 const ptsD=pts=>'M'+pts.map(p=>`${r1(p.x)},${r1(p.y)}`).join('L');
 
 /* ---------- topologia ja ratkaisija ----------
-   Muunneltu solmupistemenetelmä (MNA). Kondensaattorit ja kelat diskretoidaan implisiittisellä Eulerin menetelmällä
-   (Norton-sijaiskytkentä). Puolijohteet ja kytkimet ovat paloittain lineaarisia: johtavana kynnysjännite + resistanssi,
+   Muunneltu solmupistemenetelmä (MNA). Kondensaattorit ja kelat diskretoidaan toisen kertaluvun BDF2-menetelmällä
+   (Norton-sijaiskytkentä), joka ei vaimenna LC-värähtelyjä merkittävästi. Askel, jolla jokin kytkin vaihtaa tilaa, sitä seuraava askel
+   ja ensimmäinen askel lasketaan implisiittisellä Eulerilla, jotta epäjatkuvuus ei aiheuta numeerista piikkiä. Puolijohteet ja kytkimet ovat paloittain lineaarisia: johtavana kynnysjännite + resistanssi,
    estävänä 1 MΩ. Jokaisella aika-askeleella tilat iteroidaan, kunnes ne ovat ristiriidattomia virran ja jännitteen kanssa.
    Kerroinmatriisi riippuu vain kytkentätiloista, joten sen LU-hajotelma tallennetaan tilayhdistelmittäin. */
 let LUC=new Map();
@@ -598,14 +599,21 @@ function rebuild(){
     const specs=t.elems?t.elems(c):[];if(!c.st.es)c.st.es=[];
     c.els=specs.map((sp,j)=>{const e=Object.assign({},sp,{c,j});
       for(const key of ['a','b','a2','b2'])if(sp[key]!==undefined){e[key]=nodeOf(sp[key]);e['p'+key]=t.ports.some(p=>p.n===sp[key])?sp[key]:null;}
-      let st=c.st.es[j];if(!st||st.t!==sp.t){st={t:sp.t,vp:sp.t==='C'?(sp.U0||0):0,ip:sp.t==='L'?(sp.I0||0):0,on:false,prev:false,tpos:-1};c.st.es[j]=st;}
+      let st=c.st.es[j];if(!st||st.t!==sp.t){st={t:sp.t,vp:sp.t==='C'?(sp.U0||0):0,ip:sp.t==='L'?(sp.I0||0):0,on:false,prev:false,tpos:-1};st.vp2=st.vp;st.ip2=st.ip;c.st.es[j]=st;}
       e.s=st;e.i=0;E.push(e);return e;});
     c.st.es.length=specs.length;
   }
   const nNodes=extra;let nv=0;for(const e of E)if(e.t==='V'||e.t==='X'){e.k=nNodes+nv;nv++;}
   const n=nNodes+nv;
   const fq=circuitFreqs();
-  let dt=1e-5;if(fq.fmax)dt=Math.min(dt,1/(fq.fmax*2000));if(fq.fsw)dt=Math.min(dt,1/(fq.fsw*200));dt=Math.max(dt,2e-8);
+  let dt=1e-5;if(fq.fmax)dt=Math.min(dt,1/(fq.fmax*2000));if(fq.fsw)dt=Math.min(dt,1/(fq.fsw*200));
+  /* LC-ominaistaajuus: vähintään 100 askelta piirin pienimmän kelan ja kondensaattorin värähtelyjaksolla (alaraja 0,5 µs) */
+  {let Lm=Infinity,Cm=Infinity;for(const e of E){if(e.t==='L'&&!e.mag)Lm=Math.min(Lm,e.L);else if(e.t==='C')Cm=Math.min(Cm,e.C);}
+    if(Number.isFinite(Lm)&&Number.isFinite(Cm))dt=Math.min(dt,Math.max(5e-7,TWO_PI*Math.sqrt(Lm*Cm)/100));}
+  dt=Math.max(dt,2e-8);
+  /* BDF2 tarvitsee kaksi edellistä arvoa samalla aika-askeleella: askeleen muuttuessa historia aloitetaan alusta */
+  if(dt!==S.dt)for(const e of E){e.s.vp2=e.s.vp;e.s.ip2=e.s.ip;}
+  for(const e of E){if(e.s.vp2===undefined)e.s.vp2=e.s.vp;if(e.s.ip2===undefined)e.s.ip2=e.s.ip;}
   const Tw=fq.fmin?1/fq.fmin:fq.fsw?Math.ceil(fq.fsw*1e-3)/fq.fsw:0.01;
   const oldV=S.v;
   S={n,nNodes,E,sw:E.filter(e=>e.t==='S'),Vs:E.filter(e=>e.t==='V'),Cs:E.filter(e=>e.t==='C'),Ls:E.filter(e=>e.t==='L'),
@@ -613,12 +621,12 @@ function rebuild(){
      motors:comps.filter(c=>c.type==='dcm'),srcs:comps.filter(c=>c.type==='vac'||c.type==='v3')};
   if(oldV)for(let i=0;i<Math.min(oldV.length,S.v.length);i++)S.v[i]=oldV[i];
   /* staattinen osa kerroinmatriisista */
-  const A=new Float64Array(n*n);const at=(r,col,v)=>{A[r*n+col]+=v;};
+  const A=new Float64Array(n*n),AE=new Float64Array(n*n);const at=(r,col,v)=>{A[r*n+col]+=v;AE[r*n+col]+=v;};
   for(let i=1;i<=nNodes;i++)at(i-1,i-1,GMIN);
   for(const e of E){
-    if(e.t==='R')stampG(A,n,e.a,e.b,1/e.R);
-    else if(e.t==='C'){e.G=e.C/dt;stampG(A,n,e.a,e.b,e.G);}
-    else if(e.t==='L'){e.G=dt/e.L;stampG(A,n,e.a,e.b,e.G);}
+    if(e.t==='R'){stampG(A,n,e.a,e.b,1/e.R);stampG(AE,n,e.a,e.b,1/e.R);}
+    else if(e.t==='C'){e.G=1.5*e.C/dt;e.GE=e.C/dt;stampG(A,n,e.a,e.b,e.G);stampG(AE,n,e.a,e.b,e.GE);}
+    else if(e.t==='L'){e.G=dt/(1.5*e.L);e.GE=dt/e.L;stampG(A,n,e.a,e.b,e.G);stampG(AE,n,e.a,e.b,e.GE);}
     else if(e.t==='V'){const k=e.k;if(e.a===e.b){at(k,k,1);e.short=true;continue;}
       if(e.a){at(e.a-1,k,1);at(k,e.a-1,1);}if(e.b){at(e.b-1,k,-1);at(k,e.b-1,-1);}}
     else if(e.t==='X'){const k=e.k,r=e.nr;
@@ -626,20 +634,20 @@ function rebuild(){
       if(e.a2){at(e.a2-1,k,-r);at(k,e.a2-1,-r);}if(e.b2){at(e.b2-1,k,r);at(k,e.b2-1,r);}
       if(e.a===e.b&&e.a2===e.b2)at(k,k,1);}
   }
-  S.A0=A;LUC=new Map();
+  S.A0=A;S.A0E=AE;S.prevKey=null;S.eul=true;S.eulLeft=0;LUC=new Map();
   for(const c of comps)setupMeas(c);
   for(const pr of probes)setupProbe(pr);
   resetWindows();
 }
-function getLU(key){let F=LUC.get(key);if(F)return F;if(LUC.size>500)LUC.clear();
-  const n=S.n,A=S.A0.slice();for(const e of S.sw)stampG(A,n,e.a,e.b,e.s.on?1/e.Ron:1/ROFF);
-  F=luf(A,n);LUC.set(key,F);return F;}
+function getLU(key,eul){const ck=(eul?'e':'b')+key;let F=LUC.get(ck);if(F)return F;if(LUC.size>500)LUC.clear();
+  const n=S.n,A=(eul?S.A0E:S.A0).slice();for(const e of S.sw)stampG(A,n,e.a,e.b,e.s.on?1/e.Ron:1/ROFF);
+  F=luf(A,n);LUC.set(ck,F);return F;}
 function scrGate(e,t){const p=e.c.p;if(p.ctl==='aina')return true;if(p.ctl==='ei')return false;
   return e.s.prev&&e.s.tpos>=0&&(t-e.s.tpos)>=p.alpha/(360*p.f)-1e-12;}
-function buildRhs(t){const b=S.b;b.fill(0);
+function buildRhs(t,eul){const b=S.b;b.fill(0);
   for(const e of S.Vs)b[e.k]=e.short?0:e.v(t);
-  for(const e of S.Cs){const h=e.G*e.s.vp;if(e.a)b[e.a-1]+=h;if(e.b)b[e.b-1]-=h;}
-  for(const e of S.Ls){const h=e.s.ip;if(e.a)b[e.a-1]-=h;if(e.b)b[e.b-1]+=h;}
+  for(const e of S.Cs){const h=eul?e.GE*e.s.vp:e.G*(4*e.s.vp-e.s.vp2)/3;if(e.a)b[e.a-1]+=h;if(e.b)b[e.b-1]-=h;}
+  for(const e of S.Ls){const h=eul?e.s.ip:(4*e.s.ip-e.s.ip2)/3;if(e.a)b[e.a-1]-=h;if(e.b)b[e.b-1]+=h;}
   for(const e of S.sw)if(e.s.on&&e.Vf){const h=e.Vf/e.Ron;if(e.a)b[e.a-1]+=h;if(e.b)b[e.b-1]-=h;}}
 const xv=i=>i?S.x[i-1]:0;
 function stepSim(){
@@ -648,8 +656,10 @@ function stepSim(){
     if(k==='man')e.s.on=!!e.c.st.on;else if(k==='ch')e.s.on=gate(e.c,t);else if(k==='igbt')e.g=gate(e.c,t);else if(k==='scr')e.g=scrGate(e,t);}
   for(let it=0;it<40;it++){
     let key='';for(const e of S.sw)key+=e.s.on?'1':'0';
-    const F=getLU(key);if(!F){numErr='singular';return;}
-    buildRhs(t);lus(F,S.b,S.x);
+    /* askel, jolla jokin kytkin vaihtaa tilaa (tai ensimmäinen askel), ja sitä seuraava askel lasketaan implisiittisellä Eulerilla */
+    const chg=key!==S.prevKey,eul=chg||S.eulLeft>0;S.eul=eul;S.key=key;S.chg=chg;
+    const F=getLU(key,eul);if(!F){numErr='singular';return;}
+    buildRhs(t,eul);lus(F,S.b,S.x);
     let ch=false;
     for(const e of S.sw){const k=e.kind;if(k==='man'||k==='ch')continue;
       const v=xv(e.a)-xv(e.b),on=e.s.on,i=on?(v-e.Vf)/e.Ron:v/ROFF;let w=on;
@@ -658,15 +668,15 @@ function stepSim(){
       else if(k==='igbt')w=on?(e.g&&i>-EPS_I):(e.g&&v>e.Vf+EPS_V);
       if(w!==on){e.s.on=w;ch=true;}}
     if(!ch)break;}
-  commit(t,dt);simT=t;
+  S.eulLeft=S.chg?1:0;S.prevKey=S.key;commit(t,dt);simT=t;
 }
 function commit(t,dt){
   const x=S.x,v=S.v;let vp=S.vpk||0;for(let i=1;i<=S.nNodes;i++){const a=x[i-1];v[i]=a;const b=a<0?-a:a;if(b>vp)vp=b;}S.vpk=vp;
   for(const e of S.E){
     switch(e.t){
       case 'R':e.i=(v[e.a]-v[e.b])/e.R;break;
-      case 'C':{const vv=v[e.a]-v[e.b];e.i=e.G*(vv-e.s.vp);e.s.vp=vv;break;}
-      case 'L':{const vv=v[e.a]-v[e.b];e.i=e.s.ip+e.G*vv;e.s.ip=e.i;break;}
+      case 'C':{const vv=v[e.a]-v[e.b];e.i=S.eul?e.GE*(vv-e.s.vp):e.G*(vv-(4*e.s.vp-e.s.vp2)/3);e.s.vp2=e.s.vp;e.s.vp=vv;break;}
+      case 'L':{const vv=v[e.a]-v[e.b];e.i=S.eul?e.s.ip+e.GE*vv:(4*e.s.ip-e.s.ip2)/3+e.G*vv;e.s.ip2=e.s.ip;e.s.ip=e.i;break;}
       case 'V':case 'X':e.i=e.short?0:x[e.k];break;
       case 'S':{const vv=v[e.a]-v[e.b];e.i=e.s.on?(vv-e.Vf)/e.Ron:vv/ROFF;
         if(e.kind==='scr'){if(e.s.on)e.s.prev=true;else{const pos=vv>0.05;if(pos&&!e.s.prev)e.s.tpos=t;e.s.prev=pos;}}break;}
@@ -1361,7 +1371,7 @@ $('#helpBtn').addEventListener('click',()=>openModal(tr(`<h2>Ohje</h2>
 <h3>Ohjaus</h3><p>Kytkin avataan ja suljetaan klikkaamalla. MOSFETin ja IGBT:n hilaohjaus (PWM tai sini-PWM, taajuus, pulssisuhde, vaihe, käänteinen ohjaus) ja tyristorin ohjauskulma asetetaan ominaisuuspaneelissa. Tyristorin ohjauskulma lasketaan siitä hetkestä, kun sen anodi–katodijännite muuttuu positiiviseksi (luonnollinen kommutointihetki).</p>
 <h3>Oskilloskooppi</h3><p>Valitse Jänniteanturi tai Virta-anturi ja klikkaa komponenttia: jänniteanturi mittaa jännitteen komponentin yli, virta-anturi virran sen läpi. Johdinta klikkaamalla jänniteanturi mittaa solmun jännitteen maata vasten. Kanavia on neljä. Aikataso, liipaisu (kanava, taso, reuna, tila) sekä kanavien asteikot ja siirrot asetetaan oskilloskoopin oikeassa reunassa. Mittaustaulukko näyttää näytön ajalta keskiarvon, tehollisarvon, ääriarvot ja taajuuden. Virran suunta: passiivisilla komponenteilla liitännästä 1 (tai A, D, C, +) sisään, lähteillä plusnavasta tai L-navasta ulos.</p>
 <h3>Yksinkertainen ja kehittynyt malli</h3><p>Yksinkertaisessa mallissa puolijohteet ovat ihanteellisia kytkimiä (ei kynnysjännitettä), lähteillä ei ole sisäistä impedanssia, kondensaattoreilla ja keloilla ei ole häviöitä ja muuntaja on ihanteellinen. Kehittyneessä mallissa ovat mukana kynnysjännitteet, johtotilan resistanssit, lähteen resistanssi ja induktanssi (kommutointi), ESR, käämiresistanssit, muuntajan hajainduktanssi ja magnetointi-induktanssi sekä kuollut aika.</p>
-<h3>Malli ja rajoitukset</h3><p>Piiri ratkaistaan solmupistemenetelmällä (MNA). Kondensaattorit ja kelat diskretoidaan implisiittisellä Eulerin menetelmällä, ja aika-askel valitaan taajuuksien mukaan (enintään 1/2000 verkkojakson ja 1/200 kytkentäjakson). Puolijohteet ovat paloittain lineaarisia: johtavana kynnysjännite ja resistanssi, estävänä 1 MΩ. Kytkentähäviöitä, puolijohteiden kapasitansseja, lämpenemistä eikä muuntajan kyllästymistä mallinneta. Tulokset kuvaavat ilmiöitä mutta eivät korvaa komponenttivalmistajan mitoitustyökaluja.</p>
+<h3>Malli ja rajoitukset</h3><p>Piiri ratkaistaan solmupistemenetelmällä (MNA). Kondensaattorit ja kelat diskretoidaan toisen kertaluvun BDF2-menetelmällä (kytkentähetkillä implisiittinen Euler), ja aika-askel valitaan taajuuksien mukaan (enintään 1/2000 verkkojakson, 1/200 kytkentäjakson ja 1/100 piirin LC-värähtelyjakson). Puolijohteet ovat paloittain lineaarisia: johtavana kynnysjännite ja resistanssi, estävänä 1 MΩ. Kytkentähäviöitä, puolijohteiden kapasitansseja, lämpenemistä eikä muuntajan kyllästymistä mallinneta. Tulokset kuvaavat ilmiöitä mutta eivät korvaa komponenttivalmistajan mitoitustyökaluja.</p>
 <p class="mcopy">Tekijä: Juho Pirttilahti, Seinäjoen ammattikorkeakoulu (SEAMK), 2026. Suunnittelu, sisältö ja validointi: Juho Pirttilahti. Ohjelmakoodi toteutettu tekoälyavusteisesti (Claude, Anthropic). Ohjelma on lisensoitu <a href="https://creativecommons.org/licenses/by/4.0/deed.fi" target="_blank" rel="license noopener">Creative Commons Nimeä 4.0 Kansainvälinen -lisenssillä (CC BY 4.0)</a>. Saat kopioida, jakaa ja muokata sitä mihin tahansa tarkoitukseen, kunhan mainitset tekijän ja oppilaitoksen, merkitset lisenssin ja kerrot tekemistäsi muutoksista.</p>`,
 `<h2>Help</h2>
 <p>Full user manual with examples and exercises: <a href="https://jipirtti.github.io/Elektroniikkasimulaattori/docs/user-manual.html" target="_blank" rel="noopener">Electronics Simulator user manual</a>.</p>
@@ -1369,14 +1379,14 @@ $('#helpBtn').addEventListener('click',()=>openModal(tr(`<h2>Ohje</h2>
 <h3>Operating</h3><p>Click a switch to open or close it. The gate drive of a MOSFET or IGBT (PWM or sine PWM, frequency, duty cycle, phase, inverted drive) and the firing angle of a thyristor are set in the properties panel. The thyristor firing angle is measured from the instant its anode–cathode voltage becomes positive (natural commutation instant).</p>
 <h3>Oscilloscope</h3><p>Choose Voltage probe or Current probe and click a component: the voltage probe measures the voltage across it, the current probe the current through it. Clicking a wire with the voltage probe measures the node voltage to ground. There are four channels. Timebase, trigger (channel, level, edge, mode) and channel scales and offsets are set on the right of the oscilloscope. The measurement table shows mean, RMS, extremes and frequency over the screen. Current direction: into terminal 1 (or A, D, C, +) for passive components, out of the + or L terminal for sources.</p>
 <h3>Simple and advanced model</h3><p>In the simple model semiconductors are ideal switches (no threshold voltage), sources have no internal impedance, capacitors and inductors are lossless and the transformer is ideal. The advanced model includes threshold voltages, on-state resistances, source resistance and inductance (commutation), ESR, winding resistances, transformer leakage and magnetising inductance, and dead time.</p>
-<h3>Model and limitations</h3><p>The circuit is solved with modified nodal analysis (MNA). Capacitors and inductors are discretised with the implicit Euler method, and the time step follows the frequencies (at most 1/2000 of a mains period and 1/200 of a switching period). Semiconductors are piecewise linear: threshold voltage and resistance when conducting, 1 MΩ when blocking. Switching losses, semiconductor capacitances, heating and transformer saturation are not modelled. The results illustrate the phenomena but do not replace component manufacturers' design tools.</p>
+<h3>Model and limitations</h3><p>The circuit is solved with modified nodal analysis (MNA). Capacitors and inductors are discretised with the second-order BDF2 method (implicit Euler at switching instants), and the time step follows the frequencies (at most 1/2000 of a mains period, 1/200 of a switching period and 1/100 of the LC oscillation period of the circuit). Semiconductors are piecewise linear: threshold voltage and resistance when conducting, 1 MΩ when blocking. Switching losses, semiconductor capacitances, heating and transformer saturation are not modelled. The results illustrate the phenomena but do not replace component manufacturers' design tools.</p>
 <p class="mcopy">Author: Juho Pirttilahti, Seinäjoki University of Applied Sciences (SEAMK), 2026. Design, content and validation: Juho Pirttilahti. Code implemented with AI assistance (Claude, Anthropic). Licensed under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="license noopener">Creative Commons Attribution 4.0 International (CC BY 4.0)</a>. You may copy, share and adapt it for any purpose, provided you credit the author and the institution, indicate the licence and state your changes.</p>`,`<h2>Hilfe</h2>
 <p>Vollständige Bedienungsanleitung mit Beispielen und Übungen: <a href="https://jipirtti.github.io/Elektroniikkasimulaattori/docs/bedienungsanleitung.html" target="_blank" rel="noopener">Bedienungsanleitung des Elektronik-Simulators</a>.</p>
 <h3>Schaltung aufbauen</h3><p>Ziehen Sie ein Bauteil von links auf die Zeichenfläche oder klicken Sie es an. Eine Leitung verbinden Sie, indem Sie von einem Anschluss zu einem anderen ziehen. An einen Anschluss können mehrere Leitungen angeschlossen werden. Kennzeichnen Sie das 0-V-Bezugspotenzial mit einem Massesymbol; ohne Masse wird der Minus- oder N-Anschluss einer Quelle verwendet. Den Verlauf einer Leitung ändern Sie, indem Sie einen Abschnitt ziehen. Mehrere Bauteile wählen Sie mit gedrückter Umschalttaste durch Ziehen oder mit Umschalt+Klick aus.</p>
 <h3>Bedienen</h3><p>Ein Klick auf einen Schalter öffnet oder schließt ihn. Die Ansteuerung eines MOSFET oder IGBT (PWM oder Sinus-PWM, Frequenz, Tastgrad, Phase, invertierte Ansteuerung) und der Zündwinkel eines Thyristors werden im Eigenschaftenfeld eingestellt. Der Zündwinkel wird ab dem Zeitpunkt gemessen, ab dem die Anoden-Kathoden-Spannung positiv wird (natürlicher Kommutierungszeitpunkt).</p>
 <h3>Oszilloskop</h3><p>Wählen Sie Spannungstastkopf oder Stromzange und klicken Sie ein Bauteil an: Der Spannungstastkopf misst die Spannung am Bauteil, die Stromzange den Strom durch das Bauteil. Ein Klick mit dem Spannungstastkopf auf eine Leitung misst die Knotenspannung gegen Masse. Es gibt vier Kanäle. Zeitbasis, Trigger (Kanal, Pegel, Flanke, Betriebsart) sowie Skalen und Offsets der Kanäle werden rechts neben dem Oszilloskop eingestellt. Die Messwerttabelle zeigt Mittelwert, Effektivwert, Extremwerte und Frequenz über den Bildschirm. Stromrichtung: bei passiven Bauteilen in Anschluss 1 (bzw. A, D, C, +) hinein, bei Quellen aus dem Anschluss + bzw. L heraus.</p>
 <h3>Einfaches und erweitertes Modell</h3><p>Im einfachen Modell sind Halbleiter ideale Schalter (ohne Schleusenspannung), Quellen haben keine Innenimpedanz, Kondensatoren und Spulen sind verlustfrei und der Transformator ist ideal. Das erweiterte Modell berücksichtigt Schleusenspannungen, Durchlasswiderstände, Widerstand und Induktivität der Quelle (Kommutierung), ESR, Wicklungswiderstände, Streu- und Hauptinduktivität des Transformators sowie die Totzeit.</p>
-<h3>Modell und Grenzen</h3><p>Die Schaltung wird mit der modifizierten Knotenpunktanalyse (MNA) gelöst. Kondensatoren und Spulen werden mit dem impliziten Euler-Verfahren diskretisiert; der Zeitschritt richtet sich nach den Frequenzen (höchstens 1/2000 einer Netzperiode und 1/200 einer Schaltperiode). Halbleiter sind stückweise linear: im leitenden Zustand Schleusenspannung und Widerstand, im sperrenden Zustand 1 MΩ. Schaltverluste, Halbleiterkapazitäten, Erwärmung und Sättigung des Transformators werden nicht modelliert. Die Ergebnisse veranschaulichen die Vorgänge, ersetzen aber nicht die Auslegungswerkzeuge der Bauteilhersteller.</p>
+<h3>Modell und Grenzen</h3><p>Die Schaltung wird mit der modifizierten Knotenpunktanalyse (MNA) gelöst. Kondensatoren und Spulen werden mit dem BDF2-Verfahren zweiter Ordnung diskretisiert (in Schaltzeitpunkten implizites Euler-Verfahren); der Zeitschritt richtet sich nach den Frequenzen (höchstens 1/2000 einer Netzperiode, 1/200 einer Schaltperiode und 1/100 der LC-Schwingungsperiode der Schaltung). Halbleiter sind stückweise linear: im leitenden Zustand Schleusenspannung und Widerstand, im sperrenden Zustand 1 MΩ. Schaltverluste, Halbleiterkapazitäten, Erwärmung und Sättigung des Transformators werden nicht modelliert. Die Ergebnisse veranschaulichen die Vorgänge, ersetzen aber nicht die Auslegungswerkzeuge der Bauteilhersteller.</p>
 <p class="mcopy">Autor: Juho Pirttilahti, Fachhochschule Seinäjoki (SEAMK), 2026. Konzeption, Inhalt und Validierung: Juho Pirttilahti. Der Programmcode wurde KI-gestützt erstellt (Claude, Anthropic). Lizenziert unter <a href="https://creativecommons.org/licenses/by/4.0/deed.de" target="_blank" rel="license noopener">Creative Commons Namensnennung 4.0 International (CC BY 4.0)</a>. Sie dürfen das Werk für beliebige Zwecke kopieren, weitergeben und bearbeiten, sofern Sie den Autor und die Hochschule nennen, die Lizenz angeben und Ihre Änderungen kenntlich machen.</p>`)+`<div class="mrow"><button class="btn pri" data-close>${tr('Selvä','OK','OK')}</button></div>`));
 
 /* ---------- kielen ja mallin vaihto ---------- */

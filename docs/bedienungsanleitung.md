@@ -109,13 +109,13 @@ Zum Beispiel erhält man in einer H-Brücke bipolare Sinus-PWM, indem die Schalt
 
 ### Zündwinkel des Thyristors
 
-Der Zündwinkel α wird ab dem Zeitpunkt gemessen, ab dem die Anoden-Kathoden-Spannung des Thyristors positiv wird. In Brückenschaltungen ist das der natürliche Kommutierungszeitpunkt, also der Zeitpunkt, zu dem eine Diode zu leiten beginnen würde. Der Zündimpuls ist breit: Der Thyristor zündet immer, wenn der Zündwinkel verstrichen und die Spannung positiv ist. Für die Synchronisation wird die Netzfrequenz benötigt. Der Thyristor erlischt, wenn der Strom unter den Haltestrom fällt.
+Der Zündwinkel α wird ab dem Zeitpunkt gemessen, ab dem die Anoden-Kathoden-Spannung des Thyristors positiv wird. In Brückenschaltungen ist das der natürliche Kommutierungszeitpunkt, also der Zeitpunkt, zu dem eine Diode zu leiten beginnen würde. Der Zündimpuls ist breit: Der Thyristor zündet immer, wenn der Zündwinkel verstrichen und die Spannung positiv ist. Für die Synchronisation wird die Netzfrequenz benötigt. Der Thyristor erlischt, wenn der Strom unter den Haltestrom fällt. Enthält die Last eine Gegenspannung (Batterie, Gleichstrommotor oder Glättungskondensator), wird die Thyristorspannung erst positiv, wenn die Netzspannung die Gegenspannung übersteigt. Der Zündwinkel zählt dann ab diesem Zeitpunkt und nicht ab dem Nulldurchgang der Netzspannung; das Ergebnis weicht daher von einer netzsynchronen Zündung ab.
 
 ## Simulation ausführen
 
 - **Start / Pause** (Leertaste) startet oder stoppt die Simulation. **Zustand zurücksetzen** setzt Kondensatoren und Spulen auf ihre Anfangswerte und die Zeit auf null zurück.
 - **Geschwindigkeit** ist die simulierte Zeit je Echtzeitsekunde (1 ms/s – 1 s/s). Kommt die Berechnung nicht nach, läuft die Simulation langsamer; die tatsächliche Geschwindigkeit wird angezeigt, wenn Sie mit der Maus über die Zeit fahren.
-- Der **Zeitschritt** wird automatisch gewählt: höchstens 1/2000 einer Netzperiode, 1/200 einer Schaltperiode und 10 µs. Der Wert erscheint in den Angaben zur Schaltung (keine Einstellung).
+- Der **Zeitschritt** wird automatisch gewählt: höchstens 1/2000 einer Netzperiode, 1/200 einer Schaltperiode, 1/100 der Schwingungsperiode der kleinsten Spule und des kleinsten Kondensators der Schaltung (mindestens jedoch 0,5 µs) und 10 µs. Der Wert erscheint in den Angaben zur Schaltung (keine Einstellung).
 - **Messfenster**: Mittelwerte, Effektivwerte und Leistungen der Bauteile werden periodenweise berechnet. Das Fenster ist eine Netzperiode (oder die Ausgangsperiode bei Sinus-PWM), bei Gleichstromstellern mindestens 1 ms in ganzen Schaltperioden und bei Gleichstromkreisen 10 ms.
 
 ## Oszilloskop
@@ -222,7 +222,7 @@ Die Schaltung wird automatisch im Browser gespeichert und ist beim erneuten Öff
 
 ## Grenzen des Modells
 
-Die Schaltung wird mit der modifizierten Knotenpunktanalyse (MNA) gelöst. Kondensatoren und Spulen werden mit dem impliziten Euler-Verfahren diskretisiert. Halbleiter sind stückweise linear: im leitenden Zustand Schleusenspannung und Widerstand, im sperrenden Zustand 1 MΩ. In jedem Zeitschritt werden die Schaltzustände iteriert, bis sie mit Spannungen und Strömen widerspruchsfrei sind. Das implizite Euler-Verfahren dämpft Schwingungen leicht; bei Resonanz ist der Strom zum Beispiel etwa 0,5 % kleiner als der analytische Wert.
+Die Schaltung wird mit der modifizierten Knotenpunktanalyse (MNA) gelöst. Kondensatoren und Spulen werden mit dem BDF2-Verfahren zweiter Ordnung diskretisiert. Ein Schritt, in dem ein Schalter oder Halbleiter seinen Zustand wechselt, und der darauf folgende Schritt werden mit dem impliziten Euler-Verfahren berechnet, damit die Unstetigkeit keine numerische Spitze erzeugt. Halbleiter sind stückweise linear: im leitenden Zustand Schleusenspannung und Widerstand, im sperrenden Zustand 1 MΩ. In jedem Zeitschritt werden die Schaltzustände iteriert, bis sie mit Spannungen und Strömen widerspruchsfrei sind. Das Verfahren dämpft Schwingungen nur wenig: Der Scheitelwert der Schwingung eines verlustfreien LC-Kreises nimmt um weniger als 0,1 % je Periode ab. Eine Schwingung mit einer Periode unter 50 µs wird stärker gedämpft, weil der Zeitschritt nicht unter 0,5 µs sinkt.
 
 Das Modell enthält keine Schaltverluste und keine Schaltvorgänge (Halbleiterkapazitäten, Rückwärtserholung), keine Sättigung und Hysterese des Transformators, keine Erwärmung und keinen Widerstand oder keine Induktivität der Leitungen. Die Ergebnisse veranschaulichen die Vorgänge, ersetzen aber nicht die Auslegungswerkzeuge der Bauteilhersteller.
 

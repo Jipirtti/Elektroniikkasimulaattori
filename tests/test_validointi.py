@@ -48,6 +48,19 @@ def test_E20_diodin_kynnysjannite(sim, check):
     check("E20", "Diodin kynnysjännite: I = (U − UF0) / (R + rD)", sim.call("i", "R1"), (10 - 0.7) / (100 + 0.01), 0.001, "A")
 
 
+def test_E23_lc_varahtely(sim, check):
+    """Häviötön LC-sarjapiiri DC-askeleella: u_C(t) = U·(1 − cos ω0·t), huippu 2U joka jaksolla, f0 = 1/(2π√(LC))."""
+    for L_mH, C_uF in [(10, 100), (1, 10), (0.1, 1)]:
+        sim.call("loadCircuit", circuit([("c1", "vdc", {"U": 10}, "U1"), ("c2", "l", {"L": L_mH}, "L1"), ("c3", "c", {"C": C_uF}, "C1"), ("c4", "gnd", {}, "G")],
+                                        [("c1:p", "c2:1"), ("c2:2", "c3:1"), ("c3:2", "c1:n"), ("c1:n", "c4:0")]))
+        f0 = 1 / (2 * math.pi * math.sqrt(L_mH * 1e-3 * C_uF * 1e-6))
+        p1 = sim.call("measure", "C1", "U", None, 1 / f0)["max"]
+        sim.call("run", 8 / f0)
+        p10 = sim.call("measure", "C1", "U", None, 1 / f0)["max"]
+        check("E23", f"LC-värähtelyn 1. huippu 2U, f0 = {f0:.0f} Hz", p1, 20.0, 0.005, "V")
+        check("E23", f"LC-värähtelyn 10. huippu 2U, f0 = {f0:.0f} Hz", p10, 20.0, 0.01, "V")
+
+
 # ---------------------------------------------------------------- AC-piirit
 def _rlc(sim):
     U, f = par(sim, "U1")["U"], par(sim, "U1")["f"]
