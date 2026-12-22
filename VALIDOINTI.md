@@ -35,6 +35,7 @@ Testit E01–E19 ja E22 ajetaan yksinkertaisella mallilla (ihanteelliset kompone
 | E20 | Diodin kynnysjännite (kehittynyt) | 10 V, diodi, 100 Ω | I = (U − UF0)/(R + rD) | 93,0 mA | 0,1 % | Ei validoitu |
 | E21 | Kommutointi (kehittynyt) | B6, Lk = 2 mH, RL-kuorma | Ud = 3√2/π·U − 3ωLk·Id/π | 532 V | 1 % | Ei validoitu |
 | E22 | Oskilloskoopin mittaukset | Esim. 2, CH1 | U (rms), 2√2·U (huipusta huippuun), f | 230 V; 651 V; 50 Hz | 1 % | Ei validoitu |
+| E23 | Häviöttömän LC-piirin värähtely | 10 V, kela ja kondensaattori sarjassa: 10 mH / 100 µF, 1 mH / 10 µF, 0,1 mH / 1 µF | u_C,max = 2U jokaisella jaksolla, f0 = 1/(2π√(LC)) | 20,0 V (1. ja 10. huippu) | 0,5 % / 1 % | Ei validoitu |
 
 ## A2. Mallitestit (tests/test_malli.py)
 
